@@ -7,9 +7,6 @@ on:
         description: tpo/applications/tor-browser branch to build against
         default: tor-browser-160.0a1-17.0-2
         required: true
-      tor_apk_url:
-        description: URL of an official aarch64 Tor Browser APK (source of the tor libraries and NoScript)
-        required: true
 
 permissions:
   contents: read
@@ -20,7 +17,6 @@ jobs:
     timeout-minutes: 360
     env:
       BRANCH: ${{ inputs.upstream_branch }}
-      APK_URL: ${{ inputs.tor_apk_url }}
     steps:
       - name: Free disk space and pick the build disk
         run: |
@@ -58,17 +54,6 @@ jobs:
           rsync -a --exclude .git --exclude .github overlay/ $src/mobile/android/
           rm -rf overlay
 
-      - name: Add tor libraries and bundled extensions
-        run: |
-          curl -fL --retry 3 -o official.apk "$APK_URL"
-          unzip -q official.apk 'lib/arm64-v8a/*' 'assets/extensions/*' -d official
-          app=$BUILD_ROOT/src/mobile/android/fenix/app/src/main
-          mkdir -p $app/jniLibs/arm64-v8a $app/assets/extensions
-          cp official/lib/arm64-v8a/libTor.so official/lib/arm64-v8a/libLyrebird.so $app/jniLibs/arm64-v8a/
-          cp official/lib/arm64-v8a/libconjure*.so $app/jniLibs/arm64-v8a/ || true
-          cp -r official/assets/extensions/. $app/assets/extensions/
-          rm -rf official official.apk
-
       - name: Bootstrap toolchain
         working-directory: ${{ env.BUILD_ROOT }}/src
         run: ./mach --no-interactive bootstrap --application-choice mobile_android
@@ -87,6 +72,19 @@ jobs:
           CFG
           cat .mozconfig
 
+      - name: Match application-services version
+        working-directory: ${{ env.BUILD_ROOT }}/src
+        run: |
+          # configure downloads the prebuilt libraries; fail now rather than an hour in
+          ./mach configure
+          dir=$MOZBUILD_STATE_PATH/application-services/maven/org/mozilla/appservices
+          ls $dir/*/
+          have=$(ls $dir/syncmanager | sort -V | tail -n 1)
+          test -n "$have" || { echo "no syncmanager library was downloaded"; exit 1; }
+          echo "Using application-services $have"
+          sed -i "s/^val VERSION = .*/val VERSION = \"$have\"/" \
+            mobile/android/android-components/plugins/dependencies/src/main/java/ApplicationServices.kt
+
       - name: Build
         working-directory: ${{ env.BUILD_ROOT }}/src
         run: |
@@ -97,6 +95,12 @@ jobs:
         run: |
           mkdir -p apk
           find "$BUILD_ROOT/src" -path '*fenix/app/outputs/apk/*' -name '*.apk' -exec cp {} apk/ \;
+
+      - name: Check the APK contains tor
+        run: |
+          for f in apk/*.apk; do
+            echo "$f"; unzip -l "$f" | grep -E 'libTor|libLyrebird|\.xpi' || echo "::warning::tor files missing from $f"
+          done
 
       - name: Show disk usage
         if: always()
