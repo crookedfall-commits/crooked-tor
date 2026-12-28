@@ -76,11 +76,16 @@ jobs:
       - name: Configure
         working-directory: ${{ env.BUILD_ROOT }}/src
         run: |
-          test -f mozconfig-android-aarch64 || { echo "mozconfig-android-aarch64 not found"; ls mozconfig*; exit 1; }
-          # mach refuses to run with both mozconfig and .mozconfig present
-          if [ -f mozconfig ]; then echo "Replacing existing mozconfig:"; cat mozconfig; rm mozconfig; fi
-          printf '%s\n' '. "$topsrcdir/mozconfig-android-aarch64"' \
-            'ac_add_options --disable-debug-symbols' 'ac_add_options --disable-tests' > .mozconfig
+          # replaces whatever bootstrap generated; mach allows only one mozconfig
+          rm -f mozconfig .mozconfig
+          cat > .mozconfig <<'CFG'
+          ac_add_options --with-base-browser-version=dev-build
+          ac_add_options --enable-project=mobile/android
+          ac_add_options --target=aarch64-linux-android
+          ac_add_options --disable-debug-symbols
+          ac_add_options --disable-tests
+          CFG
+          cat .mozconfig
 
       - name: Build
         working-directory: ${{ env.BUILD_ROOT }}/src
