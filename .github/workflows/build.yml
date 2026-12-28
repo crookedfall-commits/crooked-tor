@@ -1,0 +1,73 @@
+name: Build Tor Browser Android (arm64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_branch:
+        description: tpo/applications/tor-browser branch to build against
+        default: tor-browser-160.0a1-17.0-2
+        required: true
+      tor_apk_url:
+        description: URL of an official aarch64 Tor Browser APK (source of the tor libraries and NoScript)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      BRANCH: ${{ inputs.upstream_branch }}
+      APK_URL: ${{ inputs.tor_apk_url }}
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          sudo docker image prune -af
+
+      - uses: actions/checkout@v4
+        with:
+          path: overlay
+
+      - name: Fetch upstream source
+        run: git clone --depth 1 --branch "$BRANCH" https://gitlab.torproject.org/tpo/applications/tor-browser.git src
+
+      - name: Use this repo as mobile/android
+        run: |
+          rm -rf src/mobile/android
+          mkdir -p src/mobile/android
+          rsync -a --exclude .git --exclude .github overlay/ src/mobile/android/
+
+      - name: Add tor libraries and bundled extensions
+        run: |
+          curl -fL --retry 3 -o official.apk "$APK_URL"
+          unzip -q official.apk 'lib/arm64-v8a/*' 'assets/extensions/*' -d official
+          app=src/mobile/android/fenix/app/src/main
+          mkdir -p $app/jniLibs/arm64-v8a $app/assets/extensions
+          cp official/lib/arm64-v8a/libTor.so official/lib/arm64-v8a/libLyrebird.so $app/jniLibs/arm64-v8a/
+          cp official/lib/arm64-v8a/libconjure*.so $app/jniLibs/arm64-v8a/ || true
+          cp -r official/assets/extensions/. $app/assets/extensions/
+
+      - name: Bootstrap toolchain
+        working-directory: src
+        run: ./mach --no-interactive bootstrap --application-choice mobile_android
+
+      - name: Configure
+        working-directory: src
+        run: |
+          test -f mozconfig-android-aarch64 || { echo "mozconfig-android-aarch64 not found"; ls mozconfig*; exit 1; }
+          echo '. "$topsrcdir/mozconfig-android-aarch64"' > .mozconfig
+
+      - name: Build
+        working-directory: src
+        run: |
+          ./mach build
+          ./mach gradle :fenix:assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tor-browser-android-arm64
+          path: src/obj-*/gradle/**/fenix/app/outputs/apk/**/*.apk
+          if-no-files-found: error
