@@ -77,6 +77,8 @@ jobs:
         working-directory: ${{ env.BUILD_ROOT }}/src
         run: |
           test -f mozconfig-android-aarch64 || { echo "mozconfig-android-aarch64 not found"; ls mozconfig*; exit 1; }
+          # mach refuses to run with both mozconfig and .mozconfig present
+          if [ -f mozconfig ]; then echo "Replacing existing mozconfig:"; cat mozconfig; rm mozconfig; fi
           printf '%s\n' '. "$topsrcdir/mozconfig-android-aarch64"' \
             'ac_add_options --disable-debug-symbols' 'ac_add_options --disable-tests' > .mozconfig
 
