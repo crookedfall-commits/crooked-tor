@@ -72,11 +72,28 @@ jobs:
           CFG
           cat .mozconfig
 
+      - name: Restore last tor-expert-bundle
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.BUILD_ROOT }}/keep
+          key: tor-aar-${{ env.BRANCH }}-${{ github.run_id }}
+          restore-keys: tor-aar-${{ env.BRANCH }}-
+
       - name: Match application-services version
         working-directory: ${{ env.BUILD_ROOT }}/src
         run: |
           # configure downloads the prebuilt libraries; fail now rather than an hour in
-          ./mach configure
+          keep=$BUILD_ROOT/keep/tor-expert-bundle.aar
+          if ! ./mach configure; then
+            # Tor's server sometimes doesn't offer the bundle; use the last good copy
+            test -f "$keep" || { echo "::error::configure failed. If tor-expert-bundle was not found, run the workflow again later."; exit 1; }
+            echo "::warning::using a cached tor-expert-bundle, which may be out of date"
+            echo "ac_add_options --with-tor-expert-bundle-aar=$keep" >> .mozconfig
+            ./mach configure
+          elif [ -f "$MOZBUILD_STATE_PATH/tor-expert-bundle.aar" ]; then
+            mkdir -p "$BUILD_ROOT/keep"
+            cp -L "$MOZBUILD_STATE_PATH/tor-expert-bundle.aar" "$keep"
+          fi
           dir=$MOZBUILD_STATE_PATH/application-services/maven/org/mozilla/appservices
           ls $dir/*/
           have=$(find $dir/syncmanager -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -n 1)
@@ -84,6 +101,13 @@ jobs:
           echo "Using application-services $have"
           sed -i "s/^val VERSION = .*/val VERSION = \"$have\"/" \
             mobile/android/android-components/plugins/dependencies/src/main/java/ApplicationServices.kt
+
+      # saved before the build so a later failure doesn't lose it
+      - name: Save tor-expert-bundle
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.BUILD_ROOT }}/keep
+          key: tor-aar-${{ env.BRANCH }}-${{ github.run_id }}
 
       - name: Build
         working-directory: ${{ env.BUILD_ROOT }}/src
