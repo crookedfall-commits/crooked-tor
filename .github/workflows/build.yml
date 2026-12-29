@@ -79,7 +79,7 @@ jobs:
           ./mach configure
           dir=$MOZBUILD_STATE_PATH/application-services/maven/org/mozilla/appservices
           ls $dir/*/
-          have=$(ls $dir/syncmanager | sort -V | tail -n 1)
+          have=$(find $dir/syncmanager -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -n 1)
           test -n "$have" || { echo "no syncmanager library was downloaded"; exit 1; }
           echo "Using application-services $have"
           sed -i "s/^val VERSION = .*/val VERSION = \"$have\"/" \
